@@ -8,6 +8,7 @@ from typing import Optional
 from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
+from log_setup import configure_logging
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InlineQueryResultArticle, InputTextMessageContent, Update
 from telegram.constants import ParseMode
 from telegram.ext import Application, CommandHandler, ContextTypes, InlineQueryHandler, MessageHandler, filters
@@ -46,7 +47,6 @@ API_PLATFORMS = {"spotify", "apple_music", "deezer", "tidal", "isrc", "musiclink
 
 ISRC_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}\d{7}$", re.IGNORECASE)
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 LOGGER = logging.getLogger(__name__)
 
 
@@ -61,6 +61,7 @@ def required_setting(name: str, argv_index: int) -> str:
 
 BOT_TOKEN = required_setting("TELEGRAM_BOT_TOKEN", 1)
 MUSICLINK_API_KEY = required_setting("MUSICLINK_API_KEY", 2)
+configure_logging((BOT_TOKEN, MUSICLINK_API_KEY))
 
 welcome_file = os.getenv("WELCOME_MESSAGE_FILE", "WelcomeMessageShort.md")
 try:
@@ -311,7 +312,11 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
-    LOGGER.error("Unhandled Telegram error for update %r", update, exc_info=context.error)
+    LOGGER.error(
+        "Unhandled Telegram error: update_id=%s error_type=%s",
+        getattr(update, "update_id", None),
+        type(context.error).__name__,
+    )
 
 
 def main() -> None:
