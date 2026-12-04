@@ -12,6 +12,8 @@ python3 SongLinkBot.py
 
 The tokens can also be passed as the first and second command-line arguments. Get an active MusicLink API key from the [dashboard](https://musiclink.one/dashboard).
 
+The bot processes up to 8 Telegram updates concurrently. `CONCURRENT_UPDATES` sets a limit between 1 and 64. MusicLink requests share a rolling-window limiter: `MUSICLINK_PER_SECOND=1` and `MUSICLINK_PER_MINUTE=10` by default (the Free plan). Adjust these only to match your account's plan; the allowance is shared with any other applications using that account. HTTP clients are reused and closed at shutdown.
+
 MusicLink requests use `GET https://api.musiclink.one/v2/resolve` with `q`, `platform`, Bearer authentication and a 30-second timeout. Streaming links are read from `data[0].platforms`.
 
 Run the integration tests without contacting Telegram or MusicLink:

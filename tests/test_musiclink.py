@@ -1,13 +1,13 @@
-import os
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 from urllib.parse import quote
 
 import httpx
 
-with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token", "MUSICLINK_API_KEY": "test-key"}):
-    import SongLinkBot as bot
+import handlers as bot
+from clients import ItunesClient, MusicLinkClient, RateLimiter
 
 
 TRACK = {
@@ -26,9 +26,13 @@ ASYNC_CLIENT = httpx.AsyncClient
 
 
 class MusicLinkTests(unittest.IsolatedAsyncioTestCase):
+    @contextmanager
     def mock_api(self, handler):
-        transport = httpx.MockTransport(handler)
-        return patch.object(bot.httpx, "AsyncClient", side_effect=lambda **kwargs: ASYNC_CLIENT(transport=transport, **kwargs))
+        http = ASYNC_CLIENT(transport=httpx.MockTransport(handler), timeout=30.0)
+        self.addAsyncCleanup(http.aclose)
+        musiclink = MusicLinkClient("test-key", http=http, limiter=RateLimiter(1000, 10000))
+        context = SimpleNamespace(bot_data={"musiclink": musiclink, "itunes": ItunesClient(http=http)})
+        yield context
 
     async def test_supported_inputs_use_v2_resolve_and_platforms(self):
         cases = [
@@ -53,8 +57,8 @@ class MusicLinkTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(request.extensions["timeout"]["read"], 30.0)
                     return httpx.Response(200, json={"success": True, "data": [TRACK]})
 
-                with self.mock_api(handler):
-                    answer = await bot.resolve_links(value)
+                with self.mock_api(handler) as context:
+                    answer = await bot.resolve_links(value, context.bot_data["musiclink"])
                 self.assertEqual(len(requests), 1)
                 for label in ("MusicLink", "Spotify", "Apple Music", "Amazon Store", "JioSaavn", "Bandcamp"):
                     self.assertIn(f">{label}</a>", answer)
@@ -78,8 +82,8 @@ class MusicLinkTests(unittest.IsolatedAsyncioTestCase):
                     requests.append(request)
                     return httpx.Response(status, json={"success": False, "error": "Example error"})
 
-                with self.mock_api(handler), self.assertLogs(bot.LOGGER, level="WARNING"):
-                    self.assertIsNone(await bot.resolve_links("https://music.apple.com/song/1559885421"))
+                with self.mock_api(handler) as context, self.assertLogs("clients", level="WARNING"):
+                    self.assertIsNone(await bot.resolve_links("https://music.apple.com/song/1559885421", context.bot_data["musiclink"]))
                 self.assertEqual(len(requests), 1)
 
     async def test_invalid_responses(self):
@@ -90,22 +94,22 @@ class MusicLinkTests(unittest.IsolatedAsyncioTestCase):
                 def handler(request):
                     return httpx.Response(200, content=b"null") if payload is None else httpx.Response(200, json=payload)
 
-                with self.mock_api(handler):
-                    self.assertIsNone(await bot.resolve_links("GBARL0600786"))
-        with self.mock_api(lambda request: httpx.Response(200, text="<html>Bad gateway</html>")):
-            self.assertIsNone(await bot.resolve_links("GBARL0600786"))
+                with self.mock_api(handler) as context:
+                    self.assertIsNone(await bot.resolve_links("GBARL0600786", context.bot_data["musiclink"]))
+        with self.mock_api(lambda request: httpx.Response(200, text="<html>Bad gateway</html>")) as context:
+            self.assertIsNone(await bot.resolve_links("GBARL0600786", context.bot_data["musiclink"]))
 
     async def test_timeout_returns_no_result(self):
         def handler(request):
             raise httpx.ReadTimeout("Timed out", request=request)
 
-        with self.mock_api(handler), self.assertLogs(bot.LOGGER, level="ERROR"):
-            self.assertIsNone(await bot.resolve_links("GBARL0600786"))
+        with self.mock_api(handler) as context, self.assertLogs("clients", level="WARNING"):
+            self.assertIsNone(await bot.resolve_links("GBARL0600786", context.bot_data["musiclink"]))
 
     async def test_multiple_matches_use_first_item(self):
         response = {"success": True, "data": [TRACK, {"platforms": {"spotify": "https://example.com/other"}}]}
-        with self.mock_api(lambda request: httpx.Response(200, json=response)):
-            answer = await bot.resolve_links("GBARL0600786")
+        with self.mock_api(lambda request: httpx.Response(200, json=response)) as context:
+            answer = await bot.resolve_links("GBARL0600786", context.bot_data["musiclink"])
         self.assertIn(TRACK["platforms"]["spotify"], answer)
         self.assertNotIn("https://example.com/other", answer)
 
@@ -124,8 +128,8 @@ class MusicLinkTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={"success": True, "data": [TRACK]})
 
         inline = SimpleNamespace(query="Example", from_user=SimpleNamespace(language_code="en-US"), answer=AsyncMock())
-        with self.mock_api(handler):
-            await bot.inline_query(SimpleNamespace(inline_query=inline), None)
+        with self.mock_api(handler) as context:
+            await bot.inline_query(SimpleNamespace(inline_query=inline), context)
             article = inline.answer.call_args.args[0][0]
             selected_url = article.input_message_content.message_text
             message = SimpleNamespace(
@@ -134,7 +138,7 @@ class MusicLinkTests(unittest.IsolatedAsyncioTestCase):
                 parse_entity=lambda entity: selected_url,
                 reply_text=AsyncMock(),
             )
-            await bot.handle_message(SimpleNamespace(effective_message=message), None)
+            await bot.handle_message(SimpleNamespace(effective_message=message), context)
         self.assertEqual(len(requests), 2)
         self.assertIn(
             '<a href="https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT">Spotify</a>',

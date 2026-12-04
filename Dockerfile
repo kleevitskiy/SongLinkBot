@@ -1,5 +1,6 @@
 FROM telegrambotimage:latest
 ADD SongLinkBot.py /
 COPY log_setup.py /
+COPY config.py clients.py handlers.py /
 ADD WelcomeMessageShort.md /
 ENTRYPOINT [ "python", "./SongLinkBot.py"]
