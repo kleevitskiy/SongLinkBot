@@ -1,0 +1,27 @@
+services:
+  bot:
+    build:
+      context: .
+      target: runtime
+    image: songlinkbot:latest
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN in .env}
+      MUSICLINK_API_KEY: ${MUSICLINK_API_KEY:?Set MUSICLINK_API_KEY in .env}
+      CONCURRENT_UPDATES: ${CONCURRENT_UPDATES:-8}
+      MUSICLINK_PER_SECOND: ${MUSICLINK_PER_SECOND:-1}
+      MUSICLINK_PER_MINUTE: ${MUSICLINK_PER_MINUTE:-10}
+      RESOLVE_CACHE_TTL_SECONDS: ${RESOLVE_CACHE_TTL_SECONDS:-300}
+      RESOLVE_CACHE_SIZE: ${RESOLVE_CACHE_SIZE:-512}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

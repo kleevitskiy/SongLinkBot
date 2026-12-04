@@ -2,12 +2,17 @@
 
 Telegram bot that finds streaming links with [MusicLink API v2](https://musiclink.one/docs) and searches tracks with iTunes.
 
-Requires Python 3.9+, `httpx` and `python-telegram-bot` 20+.
+Requires Python 3.12+. Install the pinned dependencies in an isolated environment:
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
 
 Set `TELEGRAM_BOT_TOKEN` and `MUSICLINK_API_KEY`, then run:
 
 ```sh
-python3 SongLinkBot.py
+.venv/bin/python SongLinkBot.py
 ```
 
 The tokens can also be passed as the first and second command-line arguments. Get an active MusicLink API key from the [dashboard](https://musiclink.one/dashboard).
@@ -25,5 +30,27 @@ MusicLink requests use `GET https://api.musiclink.one/v2/resolve` with `q`, Bear
 Run the integration tests without contacting Telegram or MusicLink:
 
 ```sh
-python3 -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s tests -v
 ```
+
+To run with Docker, copy `.env.example` to `.env`, fill in both credentials, and start:
+
+```sh
+docker compose up --build -d
+docker compose logs --tail 50 bot
+```
+
+Compose loads `.env` automatically. It is ignored by Git and excluded from the Docker build context. Stop any previous standalone instance using the same bot token before starting Compose, so only one instance polls Telegram. An existing standalone container can also use the new image with the same two positional credential arguments; the entry point uses an absolute path.
+
+The Dockerfile pins the official Python base image by digest and installs all runtime dependencies at fixed versions. The runtime runs as an unprivileged user. Compose additionally uses a read-only filesystem, drops Linux capabilities, rotates logs and allows 60 seconds for graceful shutdown.
+
+Build and run the test stage before deploying an update:
+
+```sh
+docker build --target test -t songlinkbot:test .
+docker compose up --build -d
+```
+
+GitHub Actions runs the same test stage on pushes and pull requests. When updating dependencies, update `requirements.txt` and the base-image digest deliberately, then rebuild the test stage.
+
+The implementation is split into `config.py` (runtime settings), `clients.py` (API calls and failures), `resolver.py` (input normalization and cached resolution), `cache.py` (bounded shared lookups), `handlers.py` (Telegram presentation), `scheduling.py` (inline-query freshness), and `log_setup.py` (credential redaction). `SongLinkBot.py` assembles these components and manages their lifecycle.
