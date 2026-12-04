@@ -113,7 +113,7 @@ class MusicLinkTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(TRACK["platforms"]["spotify"], answer)
         self.assertNotIn("https://example.com/other", answer)
 
-    async def test_inline_search_selection_resolves_through_v2(self):
+    async def test_inline_result_contains_universal_link_without_second_update(self):
         apple_url = "https://music.apple.com/us/album/example/123?i=1559885421"
         track = {"trackId": 1559885421, "trackName": "Example", "artistName": "Artist", "trackViewUrl": apple_url}
         requests = []
@@ -122,28 +122,16 @@ class MusicLinkTests(unittest.IsolatedAsyncioTestCase):
             requests.append(request)
             if request.url.host == "itunes.apple.com":
                 return httpx.Response(200, json={"results": [track]})
-            self.assertEqual(request.url.host, "api.musiclink.one")
-            self.assertEqual(request.url.path, "/v2/resolve")
-            self.assertEqual(dict(request.url.params), {"q": "1559885421", "platform": "apple_music"})
-            return httpx.Response(200, json={"success": True, "data": [TRACK]})
+            self.fail("Inline search must not resolve every search result through the paid API")
 
         inline = SimpleNamespace(query="Example", from_user=SimpleNamespace(language_code="en-US"), answer=AsyncMock())
         with self.mock_api(handler) as context:
             await bot.inline_query(SimpleNamespace(inline_query=inline), context)
             article = inline.answer.call_args.args[0][0]
             selected_url = article.input_message_content.message_text
-            message = SimpleNamespace(
-                text=selected_url,
-                entities=[SimpleNamespace(type="url")],
-                parse_entity=lambda entity: selected_url,
-                reply_text=AsyncMock(),
-            )
-            await bot.handle_message(SimpleNamespace(effective_message=message), context)
-        self.assertEqual(len(requests), 2)
-        self.assertIn(
-            '<a href="https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT">Spotify</a>',
-            message.reply_text.call_args.args[0],
-        )
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(selected_url, "https://musiclink.one/resolve?q=" + quote(apple_url, safe=""))
+        self.assertTrue(inline.answer.call_args.kwargs["is_personal"])
 
     def test_format_links_escapes_urls_and_ignores_invalid_values(self):
         answer = bot.format_links({"platforms": {"spotify": 'https://example.com/?a=1&b="2"', "tidal": None, "deezer": "javascript:alert(1)"}})

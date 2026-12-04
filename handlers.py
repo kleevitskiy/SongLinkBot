@@ -209,14 +209,14 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 title=f"{track_name} — {artist_name}",
                 description=track.get("collectionName"),
                 thumbnail_url=track.get("artworkUrl100") or track.get("artworkUrl60"),
-                # Send the direct Apple Music track URL. The normal message
-                # handler will resolve it through MusicLink after selection.
-                input_message_content=InputTextMessageContent(apple_url),
+                # Inline messages also work in chats where this bot is absent.
+                input_message_content=InputTextMessageContent(prefilled_musiclink_url(apple_url)),
                 reply_markup=SEARCH_KEYBOARD,
             )
         )
 
-    await query_object.answer(results, cache_time=60, is_personal=False)
+    # Results depend on the requesting user's country/storefront.
+    await query_object.answer(results, cache_time=60, is_personal=True)
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
