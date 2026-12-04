@@ -3,7 +3,10 @@
 import re
 from dataclasses import dataclass
 from typing import Optional
-from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlsplit, urlunsplit
+
+from cache import AsyncTTLCache
+from clients import ErrorKind, ServiceError
 
 MUSICLINK_PUBLIC_BASE = "https://musiclink.one"
 ISRC_RE = re.compile(r"^[A-Z]{2}-?[A-Z0-9]{3}-?\d{2}-?\d{5}$", re.IGNORECASE | re.ASCII)
@@ -65,3 +68,28 @@ def parse_music_input(value: str) -> Optional[MusicInput]:
 
 def prefilled_musiclink_url(source_url: str) -> str:
     return f"{MUSICLINK_PUBLIC_BASE}/resolve?q={quote(source_url, safe='')}"
+
+
+class Resolver:
+    def __init__(self, client, *, ttl=300, max_size=512, clock=None):
+        self.client = client
+        kwargs = {} if clock is None else {"clock": clock}
+        self.cache = AsyncTTLCache(ttl=ttl, max_size=max_size, **kwargs)
+
+    async def resolve(self, value):
+        parsed = parse_music_input(value)
+        if parsed is None:
+            raise ServiceError(ErrorKind.INVALID_INPUT)
+        key = parsed
+        if parsed.query.startswith(("https://", "http://")):
+            url = urlsplit(parsed.query)
+            tracking = {"si"} if url.hostname in {"open.spotify.com", "play.spotify.com"} else set()
+            if url.hostname in {"music.apple.com", "itunes.apple.com"}:
+                tracking.add("uo")
+            query = urlencode(sorted((name, value) for name, value in parse_qsl(url.query, keep_blank_values=True)
+                                     if name not in tracking and not name.startswith("utm_")))
+            key = MusicInput(urlunsplit((url.scheme, url.netloc, url.path, query, "")), parsed.platform)
+        return await self.cache.get_or_create(key, lambda: self.client.resolve(parsed.platform, parsed.query))
+
+    async def aclose(self):
+        await self.cache.aclose()

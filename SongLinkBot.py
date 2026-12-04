@@ -10,6 +10,7 @@ from clients import ItunesClient, MusicLinkClient, RateLimiter
 from config import Settings
 from handlers import error_handler, handle_message, inline_query, start
 from log_setup import configure_logging
+from resolver import Resolver
 
 LOGGER = logging.getLogger(__name__)
 
@@ -20,10 +21,15 @@ async def start_services(application: Application) -> None:
         settings.musiclink_api_key,
         limiter=RateLimiter(settings.musiclink_per_second, settings.musiclink_per_minute),
     )
+    application.bot_data["resolver"] = Resolver(
+        application.bot_data["musiclink"], ttl=settings.resolve_cache_ttl, max_size=settings.resolve_cache_size,
+    )
     application.bot_data["itunes"] = ItunesClient()
 
 
 async def close_services(application: Application) -> None:
+    if "resolver" in application.bot_data:
+        await application.bot_data["resolver"].aclose()
     await asyncio.gather(*(application.bot_data[name].aclose()
                            for name in ("musiclink", "itunes") if name in application.bot_data))
 

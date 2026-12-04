@@ -13,6 +13,8 @@ class Settings:
     concurrent_updates: int = 8
     musiclink_per_second: int = 1
     musiclink_per_minute: int = 10
+    resolve_cache_ttl: int = 300
+    resolve_cache_size: int = 512
     welcome_message_file: str = str(Path(__file__).with_name("WelcomeMessageShort.md"))
 
     @classmethod
@@ -43,6 +45,8 @@ class Settings:
             concurrent_updates=positive_int("CONCURRENT_UPDATES", 8, 64),
             musiclink_per_second=positive_int("MUSICLINK_PER_SECOND", 1, 100),
             musiclink_per_minute=positive_int("MUSICLINK_PER_MINUTE", 10, 10000),
+            resolve_cache_ttl=positive_int("RESOLVE_CACHE_TTL_SECONDS", 300, 86400),
+            resolve_cache_size=positive_int("RESOLVE_CACHE_SIZE", 512, 10000),
             welcome_message_file=environ.get("WELCOME_MESSAGE_FILE", cls.welcome_message_file),
         )
 

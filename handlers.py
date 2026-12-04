@@ -8,8 +8,8 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InlineQueryResu
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from clients import MusicLinkClient
-from resolver import ISRC_RE, UPC_RE, parse_music_input, prefilled_musiclink_url
+from clients import ErrorKind, ServiceError
+from resolver import ISRC_RE, UPC_RE, Resolver, parse_music_input, prefilled_musiclink_url
 
 LOGGER = logging.getLogger(__name__)
 SEARCH_KEYBOARD = InlineKeyboardMarkup(
@@ -65,12 +65,21 @@ def format_links(result: dict) -> Optional[str]:
     return "\n".join(lines) if len(lines) > 1 else None
 
 
-async def resolve_links(value: str, client: MusicLinkClient) -> Optional[str]:
-    parsed = parse_music_input(value)
-    if not parsed:
-        return None
-    result = await client.resolve(parsed.platform, parsed.query)
-    return format_links(result) if result else None
+async def resolve_links(value: str, resolver: Resolver) -> str:
+    answer = format_links(await resolver.resolve(value))
+    if answer is None:
+        raise ServiceError(ErrorKind.NOT_FOUND)
+    return answer
+
+
+ERROR_MESSAGES = {
+    ErrorKind.AUTH: "MusicLink authentication failed. The bot owner needs to check the API key.",
+    ErrorKind.RATE_LIMIT: "MusicLink is busy. Please try again in a little while.",
+    ErrorKind.QUOTA: "The bot's monthly MusicLink allowance has been exhausted. Please try again next month.",
+    ErrorKind.TIMEOUT: "MusicLink took too long to respond. Please try again shortly.",
+    ErrorKind.UNAVAILABLE: "MusicLink is temporarily unavailable. Please try again shortly.",
+    ErrorKind.INVALID_RESPONSE: "MusicLink returned an invalid response. Please try again shortly.",
+}
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -102,19 +111,23 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if not candidates:
         return
 
-    for candidate in candidates:
-        answer = await resolve_links(candidate, context.bot_data["musiclink"])
-        if answer:
-            await message.reply_text(
-                answer,
-                parse_mode=ParseMode.HTML,
-                reply_markup=SEARCH_KEYBOARD,
-                disable_web_page_preview=True,
-            )
+    for candidate in dict.fromkeys(candidates):
+        try:
+            answer = await resolve_links(candidate, context.bot_data["resolver"])
+        except ServiceError as error:
+            if error.kind in {ErrorKind.INVALID_INPUT, ErrorKind.NOT_FOUND}:
+                continue
+            LOGGER.warning("MusicLink lookup failed: kind=%s", error.kind.value)
+            await message.reply_text(ERROR_MESSAGES[error.kind], reply_markup=SEARCH_KEYBOARD)
             return
+        await message.reply_text(
+            answer, parse_mode=ParseMode.HTML, reply_markup=SEARCH_KEYBOARD,
+            disable_web_page_preview=True,
+        )
+        return
 
     await message.reply_text(
-        "I couldn't resolve this track. Send a Spotify, Apple Music, Deezer or TIDAL track link, or a valid ISRC.",
+        "I couldn't find this music. Send a supported song, album or artist link, an ISRC or an album UPC.",
         reply_markup=SEARCH_KEYBOARD,
     )
 
@@ -131,29 +144,23 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     country = normalize_country(query_object.from_user.language_code)
 
-    payload = await context.bot_data["itunes"].search(query, country)
-    if payload is None:
+    try:
+        tracks = await context.bot_data["itunes"].search(query, country)
+    except ServiceError as error:
+        LOGGER.warning("iTunes search failed: kind=%s", error.kind.value)
         await query_object.answer([], cache_time=5)
         return
 
     results = []
-    for track in payload.get("results", []):
-        track_id = track.get("trackId")
-        track_name = track.get("trackName")
-        artist_name = track.get("artistName")
-        apple_url = track.get("trackViewUrl")
-
-        if not all((track_id, track_name, artist_name, apple_url)):
-            continue
-
+    for track in tracks:
         results.append(
             InlineQueryResultArticle(
-                id=str(track_id),
-                title=f"{track_name} — {artist_name}",
-                description=track.get("collectionName"),
-                thumbnail_url=track.get("artworkUrl100") or track.get("artworkUrl60"),
+                id=track.id,
+                title=f"{track.title} — {track.artist}",
+                description=track.collection,
+                thumbnail_url=track.artwork,
                 # Inline messages also work in chats where this bot is absent.
-                input_message_content=InputTextMessageContent(prefilled_musiclink_url(apple_url)),
+                input_message_content=InputTextMessageContent(prefilled_musiclink_url(track.url)),
                 reply_markup=SEARCH_KEYBOARD,
             )
         )

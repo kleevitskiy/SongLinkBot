@@ -11,6 +11,7 @@ from SongLinkBot import build_application, close_services, start_services
 from clients import ItunesClient, MusicLinkClient, RateLimiter
 from config import Settings
 from handlers import handle_message, inline_query
+from resolver import Resolver
 
 
 class SettingsTests(unittest.TestCase):
@@ -72,6 +73,8 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                     'musiclink': MusicLinkClient('key', http=resolve_http),
                     'itunes': ItunesClient(http=search_http),
                 })
+                context.bot_data['resolver'] = Resolver(context.bot_data['musiclink'])
+                self.addAsyncCleanup(context.bot_data['resolver'].aclose)
                 application = build_application(Settings('123:token', 'key'))
                 processor = application.update_processor
                 message = SimpleNamespace(text='GBARL0600786', entities=[], reply_text=AsyncMock())
