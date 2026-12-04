@@ -1,11 +1,13 @@
 """Telegram presentation and handlers; dependencies are supplied by the application."""
 
+import asyncio
 import html
 import logging
 from typing import Optional
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InlineQueryResultArticle, InputTextMessageContent, Update
 from telegram.constants import ParseMode
+from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
 from clients import ErrorKind, ServiceError
@@ -132,23 +134,44 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     )
 
 
+def inline_budget(query, context):
+    queue = context.bot_data.get("update_queue")
+    return min(4.0, queue.remaining(query)) if queue is not None else 4.0
+
+
+async def answer_inline(query, context, results, **kwargs):
+    if inline_budget(query, context) <= 0:
+        return
+    try:
+        await query.answer(results, **kwargs)
+    except BadRequest as error:
+        # Telegram may already have expired a query fetched after downtime.
+        description = str(error).lower()
+        if "query is too old" not in description and "query id is invalid" not in description and "query_id_invalid" not in description:
+            raise
+
+
 async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query_object = update.inline_query
     if not query_object:
         return
 
+    budget = inline_budget(query_object, context)
+    if budget <= 0:
+        return
     query = query_object.query.strip()
     if not query:
-        await query_object.answer([], cache_time=5)
+        await answer_inline(query_object, context, [], cache_time=5)
         return
 
     country = normalize_country(query_object.from_user.language_code)
 
     try:
-        tracks = await context.bot_data["itunes"].search(query, country)
-    except ServiceError as error:
-        LOGGER.warning("iTunes search failed: kind=%s", error.kind.value)
-        await query_object.answer([], cache_time=5)
+        tracks = await asyncio.wait_for(context.bot_data["itunes"].search(query, country), timeout=budget)
+    except (ServiceError, asyncio.TimeoutError) as error:
+        kind = error.kind.value if isinstance(error, ServiceError) else "timeout"
+        LOGGER.warning("iTunes search failed: kind=%s", kind)
+        await answer_inline(query_object, context, [], cache_time=5)
         return
 
     results = []
@@ -166,7 +189,7 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         )
 
     # Results depend on the requesting user's country/storefront.
-    await query_object.answer(results, cache_time=60, is_personal=True)
+    await answer_inline(query_object, context, results, cache_time=60, is_personal=True)
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:

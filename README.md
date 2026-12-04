@@ -18,6 +18,8 @@ Successful lookups are cached in memory for `RESOLVE_CACHE_TTL_SECONDS=300`, wit
 
 MusicLink network and server failures are retried up to three attempts with a 45-second total deadline. Short `Retry-After` delays are respected; longer delays pause the shared limiter and return a busy response immediately. Monthly quota errors and invalid credentials are not retried. Authentication failures, quota exhaustion, busy responses, timeouts and missing results produce separate user messages. iTunes responses are validated before creating inline results.
 
+Startup preserves pending Telegram events. For inline queries, only the newest received query per user is processed; queries that have waited locally for more than 10 seconds are skipped. Searches have a maximum four-second response budget. Telegram does not include a creation timestamp in inline queries, so queries already expired before receipt are detected when Telegram rejects the answer. Ordinary messages are not discarded by this policy.
+
 MusicLink requests use `GET https://api.musiclink.one/v2/resolve` with `q`, Bearer authentication and a 30-second timeout. Supported URLs are passed intact so MusicLink can identify songs, albums, artists and short share links. ISRCs (including dashed codes) and album UPCs are also accepted. Streaming links are read from `data[0].platforms`.
 
 Run the integration tests without contacting Telegram or MusicLink:
