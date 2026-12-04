@@ -2,19 +2,16 @@
 
 import html
 import logging
-import re
 from typing import Optional
-from urllib.parse import parse_qs, quote, urlparse
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InlineQueryResultArticle, InputTextMessageContent, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 from clients import MusicLinkClient
+from resolver import ISRC_RE, UPC_RE, parse_music_input, prefilled_musiclink_url
 
 LOGGER = logging.getLogger(__name__)
-MUSICLINK_PUBLIC_BASE = "https://musiclink.one"
-ISRC_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}\d{7}$", re.IGNORECASE)
 SEARCH_KEYBOARD = InlineKeyboardMarkup(
     [[InlineKeyboardButton("🔎 Search", switch_inline_query_current_chat=" ")]]
 )
@@ -54,55 +51,6 @@ def normalize_country(language_code: Optional[str]) -> str:
     return "US"
 
 
-def parse_music_input(value: str) -> Optional[tuple[str, str]]:
-    value = value.strip()
-
-    if ISRC_RE.fullmatch(value):
-        return "isrc", value.upper()
-
-    spotify_uri = re.fullmatch(r"spotify:track:([A-Za-z0-9]+)", value)
-    if spotify_uri:
-        return "spotify", spotify_uri.group(1)
-
-    parsed = urlparse(value)
-    host = parsed.netloc.lower().split(":", 1)[0]
-    parts = [part for part in parsed.path.split("/") if part]
-
-    # Inline search results use a public MusicLink URL whose ``q`` parameter
-    # contains the original Apple Music track URL. Unwrap it before resolving.
-    if host in {"musiclink.one", "www.musiclink.one", "ml.jadquir.com", "www.ml.jadquir.com"}:
-        wrapped_urls = parse_qs(parsed.query).get("q")
-        if wrapped_urls:
-            wrapped_url = wrapped_urls[0].strip()
-            if wrapped_url and wrapped_url != value:
-                return parse_music_input(wrapped_url)
-        if host in {"musiclink.one", "www.musiclink.one"}:
-            return "musiclink", value
-
-    if host in {"open.spotify.com", "play.spotify.com"} and len(parts) >= 2 and parts[0] == "track":
-        return "spotify", parts[1]
-
-    if host.endswith("music.apple.com") or host == "itunes.apple.com":
-        query = parse_qs(parsed.query)
-        track_ids = query.get("i")
-        if track_ids and track_ids[0].isdigit():
-            return "apple_music", track_ids[0]
-        if parts and parts[-1].isdigit() and "song" in parts:
-            return "apple_music", parts[-1]
-
-    if host in {"deezer.com", "www.deezer.com", "link.deezer.com"} and "track" in parts:
-        index = parts.index("track")
-        if len(parts) > index + 1 and parts[index + 1].isdigit():
-            return "deezer", parts[index + 1]
-
-    if host in {"tidal.com", "listen.tidal.com"} and "track" in parts:
-        index = parts.index("track")
-        if len(parts) > index + 1 and parts[index + 1].isdigit():
-            return "tidal", parts[index + 1]
-
-    return None
-
-
 def format_links(result: dict) -> Optional[str]:
     links = result.get("platforms")
     if not isinstance(links, dict):
@@ -121,13 +69,8 @@ async def resolve_links(value: str, client: MusicLinkClient) -> Optional[str]:
     parsed = parse_music_input(value)
     if not parsed:
         return None
-    platform, identifier = parsed
-    result = await client.resolve(platform, identifier)
+    result = await client.resolve(parsed.platform, parsed.query)
     return format_links(result) if result else None
-
-
-def prefilled_musiclink_url(source_url: str) -> str:
-    return f"{MUSICLINK_PUBLIC_BASE}/resolve?q={quote(source_url, safe='')}"
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -153,7 +96,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             candidates.append(message.parse_entity(entity))
 
     text = message.text.strip()
-    if ISRC_RE.fullmatch(text) or text.startswith("spotify:track:"):
+    if ISRC_RE.fullmatch(text) or UPC_RE.fullmatch(text) or text.startswith("spotify:"):
         candidates.append(text)
 
     if not candidates:

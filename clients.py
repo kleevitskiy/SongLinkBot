@@ -52,12 +52,14 @@ class MusicLinkClient:
         await self.http.aclose()
 
     async def resolve(self, platform: str, identifier: str) -> Optional[dict]:
-        if platform not in API_PLATFORMS:
+        if platform is not None and platform not in API_PLATFORMS:
             return None
         await self.limiter.acquire()
+        params = {"q": identifier}
+        if platform is not None:
+            params["platform"] = platform
         try:
-            response = await self.http.get(f"{MUSICLINK_API_BASE}/resolve",
-                                           params={"q": identifier, "platform": platform}, headers=self.headers)
+            response = await self.http.get(f"{MUSICLINK_API_BASE}/resolve", params=params, headers=self.headers)
         except httpx.HTTPError:
             LOGGER.warning("MusicLink request failed")
             return None

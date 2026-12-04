@@ -6,12 +6,14 @@ You can talk to me in the following ways:
 
 + Add me to any chat and type my name @slsearchbot and start typing a song, an album or an artist names
 
-+ Just send me a link to any song or album on almost any music service and I tell you where else it can be found
++ Send me a song, album or artist link, an ISRC or an album UPC and I tell you where else it can be found. Short share links work too.
 
 The following services are supported now:
 + [Spotify](https://spotify.com)
 + [Deezer](https://deezer.com)
 + [Tidal](https://tidal.com)
 + [Apple Music](https://www.apple.com/apple-music/)
++ [YouTube](https://youtube.com) / [YouTube Music](https://music.youtube.com)
++ [SoundCloud](https://soundcloud.com)
 + [MusicLink](https://musiclink.one/)
 + [ISRC](https://isrc.ifpi.org/)

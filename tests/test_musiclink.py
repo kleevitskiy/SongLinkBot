@@ -8,6 +8,7 @@ import httpx
 
 import handlers as bot
 from clients import ItunesClient, MusicLinkClient, RateLimiter
+from resolver import MusicInput
 
 
 TRACK = {
@@ -35,24 +36,26 @@ class MusicLinkTests(unittest.IsolatedAsyncioTestCase):
         yield context
 
     async def test_supported_inputs_use_v2_resolve_and_platforms(self):
-        cases = [
-            ("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=example", "spotify", "4cOdK2wGLETKBW3PvgPWqT"),
-            ("spotify:track:4cOdK2wGLETKBW3PvgPWqT", "spotify", "4cOdK2wGLETKBW3PvgPWqT"),
-            ("https://music.apple.com/us/album/example/123?i=1559885421", "apple_music", "1559885421"),
-            ("https://music.apple.com/song/1559885421", "apple_music", "1559885421"),
-            ("https://www.deezer.com/us/track/14408104", "deezer", "14408104"),
-            ("https://listen.tidal.com/track/491206012", "tidal", "491206012"),
-            ("gbarl0600786", "isrc", "GBARL0600786"),
-            (TRACK["platforms"]["musiclink"], "musiclink", TRACK["platforms"]["musiclink"]),
+        urls = [
+            "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=example",
+            "https://music.apple.com/us/album/example/123?i=1559885421",
+            "https://music.apple.com/song/1559885421",
+            "https://www.deezer.com/us/track/14408104",
+            "https://listen.tidal.com/track/491206012",
+            TRACK["platforms"]["musiclink"],
         ]
-        for value, platform, identifier in cases:
+        cases = [(url, url) for url in urls] + [
+            ("spotify:track:4cOdK2wGLETKBW3PvgPWqT", "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"),
+            ("gbarl0600786", "GBARL0600786"),
+        ]
+        for value, identifier in cases:
             with self.subTest(value=value):
                 requests = []
 
                 def handler(request):
                     requests.append(request)
                     self.assertEqual(str(request.url.copy_with(query=None)), "https://api.musiclink.one/v2/resolve")
-                    self.assertEqual(dict(request.url.params), {"q": identifier, "platform": platform})
+                    self.assertEqual(dict(request.url.params), {"q": identifier})
                     self.assertEqual(request.headers["Authorization"], "Bearer test-key")
                     self.assertEqual(request.extensions["timeout"]["read"], 30.0)
                     return httpx.Response(200, json={"success": True, "data": [TRACK]})
@@ -68,10 +71,10 @@ class MusicLinkTests(unittest.IsolatedAsyncioTestCase):
         for base in ("https://ml.jadquir.com/", "https://musiclink.one/", "https://musiclink.one/resolve"):
             with self.subTest(base=base):
                 wrapped = f"{base}?q={quote(source, safe='')}"
-                self.assertEqual(bot.parse_music_input(wrapped), ("apple_music", "1559885421"))
+                self.assertEqual(bot.parse_music_input(wrapped), MusicInput(source))
         generated = bot.prefilled_musiclink_url(source)
         self.assertTrue(generated.startswith("https://musiclink.one/resolve?q="))
-        self.assertEqual(bot.parse_music_input(generated), ("apple_music", "1559885421"))
+        self.assertEqual(bot.parse_music_input(generated), MusicInput(source))
 
     async def test_http_errors_do_not_retry_aliases(self):
         for status in (400, 401, 404, 405, 429, 500):
