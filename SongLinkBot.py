@@ -12,10 +12,11 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InlineQueryResu
 from telegram.constants import ParseMode
 from telegram.ext import Application, CommandHandler, ContextTypes, InlineQueryHandler, MessageHandler, filters
 
-MUSICLINK_API_BASE = "https://api.ml.jadquir.com/v1"
-MUSICLINK_PUBLIC_BASE = "https://ml.jadquir.com"
+MUSICLINK_API_BASE = "https://api.musiclink.one/v2"
+MUSICLINK_PUBLIC_BASE = "https://musiclink.one"
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
 REQUEST_TIMEOUT = 15.0
+MUSICLINK_REQUEST_TIMEOUT = 30.0
 
 PLATFORM_LABELS = {
     "musiclink": "MusicLink",
@@ -24,6 +25,7 @@ PLATFORM_LABELS = {
     "youtube_music": "YouTube Music",
     "youtube": "YouTube",
     "amazon_music": "Amazon Music",
+    "amazon_store": "Amazon Store",
     "deezer": "Deezer",
     "tidal": "TIDAL",
     "soundcloud": "SoundCloud",
@@ -35,15 +37,12 @@ PLATFORM_LABELS = {
     "boomplay": "Boomplay",
     "napster": "Napster",
     "shazam": "Shazam",
+    "jiosaavn": "JioSaavn",
+    "bandcamp": "Bandcamp",
+    "audius": "Audius",
 }
 
-API_PLATFORM_ALIASES = {
-    "spotify": ("spotify",),
-    "apple_music": ("apple", "applemusic", "apple_music", "apple-music"),
-    "deezer": ("deezer",),
-    "tidal": ("tidal",),
-    "isrc": ("isrc",),
-}
+API_PLATFORMS = {"spotify", "apple_music", "deezer", "tidal", "isrc", "musiclink"}
 
 ISRC_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}\d{7}$", re.IGNORECASE)
 
@@ -100,12 +99,14 @@ def parse_music_input(value: str) -> Optional[tuple[str, str]]:
 
     # Inline search results use a public MusicLink URL whose ``q`` parameter
     # contains the original Apple Music track URL. Unwrap it before resolving.
-    if host in {"ml.jadquir.com", "www.ml.jadquir.com"}:
+    if host in {"musiclink.one", "www.musiclink.one", "ml.jadquir.com", "www.ml.jadquir.com"}:
         wrapped_urls = parse_qs(parsed.query).get("q")
         if wrapped_urls:
             wrapped_url = wrapped_urls[0].strip()
             if wrapped_url and wrapped_url != value:
                 return parse_music_input(wrapped_url)
+        if host in {"musiclink.one", "www.musiclink.one"}:
+            return "musiclink", value
 
     if host in {"open.spotify.com", "play.spotify.com"} and len(parts) >= 2 and parts[0] == "track":
         return "spotify", parts[1]
@@ -132,8 +133,7 @@ def parse_music_input(value: str) -> Optional[tuple[str, str]]:
 
 
 async def call_musiclink(platform: str, identifier: str) -> Optional[dict]:
-    aliases = API_PLATFORM_ALIASES.get(platform)
-    if not aliases:
+    if platform not in API_PLATFORMS:
         return None
 
     headers = {
@@ -142,51 +142,48 @@ async def call_musiclink(platform: str, identifier: str) -> Optional[dict]:
         "User-Agent": "SongLinkTelegramBot/3.0",
     }
 
-    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
-        for alias in aliases:
-            endpoint = f"{MUSICLINK_API_BASE}/lookup/{quote(alias, safe='')}/{quote(identifier, safe='')}"
-            try:
-                response = await client.get(endpoint, headers=headers)
-            except httpx.HTTPError:
-                LOGGER.exception("MusicLink request failed")
-                return None
-
-            if response.status_code in {400, 404, 405}:
-                continue
-            if response.status_code == 401:
-                LOGGER.error("MusicLink rejected the API key")
-                return None
-            if response.status_code == 429:
-                LOGGER.warning("MusicLink API rate limit reached")
-                return None
-
-            try:
-                response.raise_for_status()
-                payload = response.json()
-            except (httpx.HTTPError, ValueError):
-                LOGGER.exception("Invalid MusicLink response: HTTP %s, body=%r", response.status_code, response.text[:500])
-                return None
-
-            results = payload.get("data")
-            if payload.get("success") and isinstance(results, list) and results:
-                return results[0]
-
-            # A route alias may exist but reject this identifier while still
-            # returning HTTP 200. Try the remaining aliases before failing.
-            LOGGER.warning(
-                "MusicLink lookup returned no result for alias=%s, "
-                "identifier=%s, response=%r",
-                alias,
-                identifier,
-                payload,
+    async with httpx.AsyncClient(timeout=MUSICLINK_REQUEST_TIMEOUT) as client:
+        try:
+            response = await client.get(
+                f"{MUSICLINK_API_BASE}/resolve",
+                params={"q": identifier, "platform": platform},
+                headers=headers,
             )
-            continue
+        except httpx.HTTPError:
+            LOGGER.exception("MusicLink request failed")
+            return None
+
+        if response.status_code == 401:
+            LOGGER.error("MusicLink rejected the API key")
+            return None
+        if response.status_code == 429:
+            LOGGER.warning("MusicLink API rate limit reached")
+            return None
+
+        try:
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError):
+            LOGGER.exception("Invalid MusicLink response: HTTP %s, body=%r", response.status_code, response.text[:500])
+            return None
+
+        results = payload.get("data") if isinstance(payload, dict) else None
+        if (
+            isinstance(payload, dict)
+            and payload.get("success") is True
+            and isinstance(results, list)
+            and results
+            and isinstance(results[0], dict)
+        ):
+            return results[0]
+
+        LOGGER.warning("MusicLink resolve returned no result for platform=%s, identifier=%s", platform, identifier)
 
     return None
 
 
 def format_links(result: dict) -> Optional[str]:
-    links = result.get("links")
+    links = result.get("platforms")
     if not isinstance(links, dict):
         return None
 
@@ -209,7 +206,7 @@ async def resolve_links(value: str) -> Optional[str]:
 
 
 def prefilled_musiclink_url(source_url: str) -> str:
-    return f"{MUSICLINK_PUBLIC_BASE}/?q={quote(source_url, safe='')}"
+    return f"{MUSICLINK_PUBLIC_BASE}/resolve?q={quote(source_url, safe='')}"
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

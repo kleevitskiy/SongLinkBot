@@ -1,4 +1,4 @@
-Hi, I'm a simple bot to search for music. I use [MusicLink](https://ml.jadquir.com/) and [iTunes](https://www.apple.com/itunes/)
+Hi, I'm a simple bot to search for music. I use [MusicLink](https://musiclink.one/) and [iTunes](https://www.apple.com/itunes/)
 
 You can talk to me in the following ways:
 
@@ -13,5 +13,5 @@ The following services are supported now:
 + [Deezer](https://deezer.com)
 + [Tidal](https://tidal.com)
 + [Apple Music](https://www.apple.com/apple-music/)
-+ [MusicLink](https://ml.jadquir.com/)
++ [MusicLink](https://musiclink.one/)
 + [ISRC](https://isrc.ifpi.org/)
